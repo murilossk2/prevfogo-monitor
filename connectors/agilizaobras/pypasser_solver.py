@@ -4,32 +4,33 @@ import sys
 from playwright.sync_api import sync_playwright
 from pypasser.captcha import recaptcha
 
+START_URL = "https://agilizaobras.maringa.pr.gov.br/consulta"
+
 
 def main():
-    if len(sys.argv) != 2:
-        raise ValueError("O endereço WebSocket do navegador é obrigatório.")
-
     with sync_playwright() as playwright:
-        browser = playwright.chromium.connect(sys.argv[1], timeout=30_000)
+        browser = playwright.chromium.launch(headless=False)
         try:
-            pages = [page for context in browser.contexts for page in context.pages]
-            page = next(
-                (candidate for candidate in pages if candidate.url.startswith("https://agilizaobras.maringa.pr.gov.br/")),
-                None,
+            context = browser.new_context(locale="en-US")
+            page = context.new_page()
+            page.goto(START_URL, wait_until="domcontentloaded")
+            result = recaptcha.v2.solve(
+                page,
+                backend="playwright",
+                play=True,
+                attempts=3,
+                timeout=15,
             )
-            if page is None:
-                raise RuntimeError("Não encontrei a página do Agiliza Obras no navegador compartilhado.")
-
-            result = recaptcha.v2.solve(page, backend="playwright", attempts=3, timeout=15)
             if not result.is_solved:
-                raise RuntimeError("O PyPasser não concluiu o reCAPTCHA.")
+                raise RuntimeError("O PyPasser não concluiu o desafio de áudio do reCAPTCHA.")
 
-            token = page.locator('textarea[name="g-recaptcha-response"]').input_value().strip()
+            token = str(result.response_token or "").strip()
             if not token:
-                raise RuntimeError("O PyPasser não preencheu o token de resposta do reCAPTCHA.")
-            print(json.dumps({"solved": True}))
+                raise RuntimeError("O PyPasser não retornou o token de resposta do reCAPTCHA.")
         finally:
             browser.close()
+
+        print(json.dumps({"solved": True, "token": token}))
 
 
 if __name__ == "__main__":

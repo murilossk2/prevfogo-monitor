@@ -168,26 +168,41 @@ function isPyPasserEnabled() {
   return String(process.env.AGILIZAOBRAS_PYPASSER_ENABLED ?? "false").trim().toLowerCase() === "true";
 }
 
-function solveRecaptchaWithPyPasser(wsEndpoint) {
+function solveRecaptchaWithPyPasser() {
   return new Promise((resolve, reject) => {
     const python = process.env.PYTHON || "python";
-    const child = spawn(python, [fileURLToPath(PYPASSER_SOLVER), wsEndpoint], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(python, [fileURLToPath(PYPASSER_SOLVER)], { stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     let errors = "";
+    let timedOut = false;
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => { output += chunk; });
     child.stderr.on("data", (chunk) => { errors += chunk; });
-    child.on("error", (error) => reject(new Error(`Não consegui iniciar o PyPasser: ${error.message}`)));
+    const timeoutMs = Number(process.env.AGILIZAOBRAS_PYPASSER_TIMEOUT_MS || 180000);
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, timeoutMs);
+    child.on("error", (error) => {
+      clearTimeout(timeout);
+      reject(new Error(`Não consegui iniciar o PyPasser: ${error.message}`));
+    });
     child.on("close", (code) => {
+      clearTimeout(timeout);
+      if (timedOut) {
+        reject(new Error(`O PyPasser excedeu o limite de ${timeoutMs} ms.`));
+        return;
+      }
       if (code !== 0) {
         reject(new Error(errors.trim() || `O PyPasser encerrou com código ${code}.`));
         return;
       }
       try {
         const result = JSON.parse(output.trim());
-        if (!result.solved) throw new Error("O PyPasser não confirmou o reCAPTCHA.");
-        resolve();
+        const token = String(result.token ?? "").trim();
+        if (!result.solved || !token) throw new Error("O PyPasser não confirmou o reCAPTCHA.");
+        resolve(token);
       } catch (error) {
         reject(new Error(`Resposta inválida do PyPasser: ${error.message}`));
       }
@@ -259,10 +274,7 @@ export async function checkAgilizaObras({ caseConfig, previousSnapshot, projectD
   }
 
   const pypasserEnabled = isPyPasserEnabled();
-  const browserServer = pypasserEnabled ? await chromium.launchServer({ headless: false }) : null;
-  const browser = browserServer
-    ? await chromium.connect(browserServer.wsEndpoint())
-    : await chromium.launch({ headless: false });
+  const browser = await chromium.launch({ headless: false });
   try {
     const context = await browser.newContext();
     const page = await context.newPage();
@@ -271,7 +283,12 @@ export async function checkAgilizaObras({ caseConfig, previousSnapshot, projectD
     await page.locator("#cpf").fill(digits(cpfCnpj));
     if (pypasserEnabled) {
       console.log("PyPasser está habilitado para o reCAPTCHA do Agiliza Obras.");
-      await solveRecaptchaWithPyPasser(browserServer.wsEndpoint());
+      const token = await solveRecaptchaWithPyPasser();
+      await page.locator('textarea[name="g-recaptcha-response"]').evaluate((field, value) => {
+        field.value = value;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        field.dispatchEvent(new Event("change", { bubbles: true }));
+      }, token);
     } else {
       await waitForManualRecaptcha(page);
     }
@@ -347,6 +364,5 @@ export async function checkAgilizaObras({ caseConfig, previousSnapshot, projectD
     return { snapshot, events, downloads, baseline: !previousSnapshot };
   } finally {
     await browser.close();
-    await browserServer?.close();
   }
 }
