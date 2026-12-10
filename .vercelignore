@@ -1,0 +1,15 @@
+# O bundle Vercel usa o worker Python; estes arquivos são apenas para execução local.
+package.json
+package-lock.json
+monitor.mjs
+connectors/
+core/
+node_modules/
+downloads/
+data/case.local.json
+data/cases.local.json
+data/snapshot.json
+data/alerts.json
+data/dashboard.json
+data/snapshots/
+work/

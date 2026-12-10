@@ -1,0 +1,1 @@
+"""Lógica comum aos conectores."""

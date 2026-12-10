@@ -1,0 +1,15 @@
+node_modules/
+.venv/
+.vercel/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+data/case.local.json
+data/cases.local.json
+data/snapshot.json
+data/alerts.json
+data/dashboard.json
+data/snapshots/
+downloads/
