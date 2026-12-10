@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const START_URL = "https://agilizaobras.maringa.pr.gov.br/consulta";
 const PORTAL_ORIGIN = new URL(START_URL).origin;
+const PYPASSER_SOLVER = new URL("./pypasser_solver.py", import.meta.url);
 
 function clean(value) {
   return String(value ?? "").replace(/\s+/g, " ").trim();
@@ -161,6 +164,37 @@ async function waitForManualRecaptcha(page) {
   }, null, { timeout });
 }
 
+function isPyPasserEnabled() {
+  return String(process.env.AGILIZAOBRAS_PYPASSER_ENABLED ?? "false").trim().toLowerCase() === "true";
+}
+
+function solveRecaptchaWithPyPasser(wsEndpoint) {
+  return new Promise((resolve, reject) => {
+    const python = process.env.PYTHON || "python";
+    const child = spawn(python, [fileURLToPath(PYPASSER_SOLVER), wsEndpoint], { stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    let errors = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => { output += chunk; });
+    child.stderr.on("data", (chunk) => { errors += chunk; });
+    child.on("error", (error) => reject(new Error(`Não consegui iniciar o PyPasser: ${error.message}`)));
+    child.on("close", (code) => {
+      if (code !== 0) {
+        reject(new Error(errors.trim() || `O PyPasser encerrou com código ${code}.`));
+        return;
+      }
+      try {
+        const result = JSON.parse(output.trim());
+        if (!result.solved) throw new Error("O PyPasser não confirmou o reCAPTCHA.");
+        resolve();
+      } catch (error) {
+        reject(new Error(`Resposta inválida do PyPasser: ${error.message}`));
+      }
+    });
+  });
+}
+
 async function downloadAvailableDocuments(page, caseConfig, rows, previous, downloadRoot) {
   const oldById = new Map((previous?.documents ?? []).map((document) => [document.id, document]));
   const documents = [];
@@ -224,14 +258,23 @@ export async function checkAgilizaObras({ caseConfig, previousSnapshot, projectD
     throw new Error(`O caso ${caseConfig.id} precisa de processo no formato número/ano e CPF/CNPJ válido.`);
   }
 
-  const browser = await chromium.launch({ headless: false });
+  const pypasserEnabled = isPyPasserEnabled();
+  const browserServer = pypasserEnabled ? await chromium.launchServer({ headless: false }) : null;
+  const browser = browserServer
+    ? await chromium.connect(browserServer.wsEndpoint())
+    : await chromium.launch({ headless: false });
   try {
     const context = await browser.newContext();
     const page = await context.newPage();
     await page.goto(START_URL, { waitUntil: "domcontentloaded" });
     await page.locator("#protocolo").fill(processNumber);
     await page.locator("#cpf").fill(digits(cpfCnpj));
-    await waitForManualRecaptcha(page);
+    if (pypasserEnabled) {
+      console.log("PyPasser está habilitado para o reCAPTCHA do Agiliza Obras.");
+      await solveRecaptchaWithPyPasser(browserServer.wsEndpoint());
+    } else {
+      await waitForManualRecaptcha(page);
+    }
     if (digits(await page.locator("#protocolo").inputValue()) !== digits(processNumber) ||
         digits(await page.locator("#cpf").inputValue()) !== digits(cpfCnpj)) {
       throw new Error("Os campos do protocolo mudaram antes do envio; consulta interrompida.");
@@ -304,5 +347,6 @@ export async function checkAgilizaObras({ caseConfig, previousSnapshot, projectD
     return { snapshot, events, downloads, baseline: !previousSnapshot };
   } finally {
     await browser.close();
+    await browserServer?.close();
   }
 }

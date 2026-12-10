@@ -57,7 +57,7 @@ Este pacote foi preparado localmente. Nenhum código, CNPJ, processo ou PDF foi 
 
 ## CAPTCHA e acompanhamento
 
-O `ddddocr` classifica localmente o CAPTCHA de imagem do PrevFogo. Se o portal rejeitar uma resposta, o Workflow aguarda e tenta novamente até aceitar. No Agiliza Obras, o runner local abre o portal com os dados preenchidos e espera a pessoa concluir o reCAPTCHA; depois consulta a tramitação, compara situação, datas e status e baixa PDFs disponíveis. No Vercel Hobby, esse conector registra `manual_verification_required` e não faz uma consulta automática.
+O `ddddocr` classifica localmente o CAPTCHA de imagem do PrevFogo. Se o portal rejeitar uma resposta, o Workflow aguarda e tenta novamente até aceitar. No Agiliza Obras, o runner local espera a pessoa concluir o reCAPTCHA por padrão. A integração local com PyPasser está disponível, mas permanece desligada: só é usada quando `AGILIZAOBRAS_PYPASSER_ENABLED=true`. Para instalar as dependências opcionais, rode `uv sync --extra local-pypasser`; não é necessário instalar o navegador Python, pois o PyPasser se conecta ao Chromium aberto pelo Playwright do Node. No Vercel Hobby, esse conector registra `manual_verification_required` e não faz uma consulta automática.
 
 O caso informado foi colocado apenas no `data/cases.local.json`, ignorado pelo Git. Os identificadores não foram incluídos em arquivos versionados, enviados à Vercel nem usados em uma consulta nesta implementação.
 

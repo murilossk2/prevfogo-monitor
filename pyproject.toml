@@ -10,5 +10,11 @@ dependencies = [
   "vercel==0.13.4",
 ]
 
+[project.optional-dependencies]
+local-pypasser = [
+  "PyPasser[browsers,speech]==1.1.0",
+  "playwright==1.65.2",
+]
+
 [[tool.vercel.workflows]]
 entrypoint = "app.workflows:wf"
